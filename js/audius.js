@@ -35,6 +35,7 @@ export function toSong(t) {
     artist: (t.user && (t.user.name || t.user.handle)) || "Неизвестный автор",
     cover: art["480x480"] || art["1000x1000"] || art["150x150"] || "",
     coverSmall: art["150x150"] || art["480x480"] || "",
+    mirrors: Array.isArray(art.mirrors) ? art.mirrors : [], // запасные серверы обложки
     duration: Number(t.duration) || 0,
     genre: t.genre || "",
     plays: t.play_count || 0,

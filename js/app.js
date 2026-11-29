@@ -61,7 +61,10 @@ const ICON = {
 
 function cover(s, cls = "cv") {
   const small = cls.includes("sm");
-  if (s.cover) return `<div class="${cls}"><img src="${esc(small && s.coverSmall ? s.coverSmall : s.cover)}" alt="" loading="lazy" decoding="async"></div>`;
+  if (s.cover)
+    return `<div class="${cls}"><img src="${esc(small && s.coverSmall ? s.coverSmall : s.cover)}" alt="" loading="lazy" decoding="async"${
+      s.mirrors && s.mirrors.length ? ` data-mirrors="${esc(s.mirrors.join(" "))}"` : ""
+    }></div>`;
   return `<div class="${cls} gen" style="--h:${hueOf(s)}"><span>${esc((s.title || "?")[0])}</span></div>`;
 }
 function hueOf(s) {
@@ -103,6 +106,24 @@ function tint(s) {
     img.src = s.cover;
   });
 }
+
+// Обложка не загрузилась — берём её с запасного сервера Audius; кончились запасные — показываем букву.
+document.addEventListener(
+  "error",
+  (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.closest(".cv")) return;
+    const left = (img.dataset.mirrors || "").split(" ").filter(Boolean);
+    if (left.length) {
+      const u = new URL(img.src);
+      img.dataset.mirrors = left.slice(1).join(" ");
+      img.src = left[0].replace(/\/$/, "") + u.pathname + u.search;
+    } else {
+      img.remove();
+    }
+  },
+  true
+);
 
 // ---------- плеер ----------
 const audio = new Audio();
