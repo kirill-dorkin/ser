@@ -224,19 +224,14 @@ async function download(s, btn) {
   }
   const label = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = `<span class="spin" aria-hidden="true"></span><span>Скачивание…</span>`;
+  btn.innerHTML = `<span class="spin" aria-hidden="true"></span><span>Готовлю файл…</span>`;
   try {
-    const r = await fetch(s.download);
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const blob = await r.blob();
-    const ext = /wav/.test(blob.type) ? ".wav" : /flac/.test(blob.type) ? ".flac" : /aiff/.test(blob.type) ? ".aiff" : ".mp3";
-    const url = URL.createObjectURL(blob);
-    save(url, name + ext);
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    toast("Скачано — файл в «Загрузках»");
+    const url = await audius.downloadUrl(s.id, name + (s.ext || ".mp3"));
+    // сервер отдаёт файл «на скачивание» — страница остаётся на месте
+    save(url, name + (s.ext || ".mp3"));
+    toast("Скачивание началось — файл появится в «Загрузках»");
   } catch {
-    toast("Не получилось скачать здесь — открываю файл, сохраните его оттуда");
-    window.open(s.download, "_blank", "noopener");
+    toast("Не получилось скачать. Проверьте интернет и нажмите «Скачать» ещё раз");
   } finally {
     btn.disabled = false;
     btn.innerHTML = label;

@@ -1,12 +1,12 @@
 // Большой бесплатный каталог музыки — Audius (audius.co).
 // Музыканты сами выкладывают туда песни и разрешают слушать их целиком.
-// Скачать можно те песни, где автор включил скачивание.
-// Ключ не нужен. Если Audius недоступен — сайт работает на своей библиотеке.
+// Скачать можно те песни, где автор открыл скачивание для всех (access.download).
+// Ключ не нужен. Если Audius недоступен — сайт работает на своей медиатеке.
 
+const API = "https://api.audius.co/v1";
 const APP = "SER_MUSIC";
-let hostPromise = null;
 
-async function getJSON(url, ms = 8000) {
+async function getJSON(url, ms = 9000) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), ms);
   try {
@@ -18,26 +18,15 @@ async function getJSON(url, ms = 8000) {
   }
 }
 
-// Audius — сеть серверов; сначала узнаём адрес рабочего сервера.
-function host() {
-  if (!hostPromise) {
-    hostPromise = getJSON("https://api.audius.co")
-      .then((j) => {
-        const list = j.data || [];
-        if (!list.length) throw new Error("нет серверов");
-        return list[Math.floor(Math.random() * list.length)];
-      })
-      .catch((e) => {
-        hostPromise = null;
-        throw e;
-      });
-  }
-  return hostPromise;
-}
+const q = (path) => `${API}${path}${path.includes("?") ? "&" : "?"}app_name=${APP}`;
 
-export function toSong(t, base) {
+// Скачивать можно, только если Audius сам открыл скачивание и дал ссылку на файл.
+// Признак is_downloadable бывает у песен, скачивание которых закрыто условиями, — на него не полагаемся.
+export const canDownload = (t) => Boolean(t && t.access && t.access.download && t.download && t.download.url);
+
+export function toSong(t) {
   const art = t.artwork || {};
-  const downloadable = Boolean(t.is_downloadable || t.downloadable || (t.download && t.download.is_downloadable));
+  const ext = ((t.orig_filename || "").match(/\.(mp3|wav|flac|aiff?|m4a|ogg)$/i) || [".mp3"])[0].toLowerCase();
   return {
     key: "a" + t.id,
     source: "audius",
@@ -49,21 +38,31 @@ export function toSong(t, base) {
     duration: Number(t.duration) || 0,
     genre: t.genre || "",
     plays: t.play_count || 0,
-    stream: `${base}/v1/tracks/${encodeURIComponent(t.id)}/stream?app_name=${APP}`,
-    download: downloadable ? `${base}/v1/tracks/${encodeURIComponent(t.id)}/download?app_name=${APP}` : "",
+    stream: q(`/tracks/${encodeURIComponent(t.id)}/stream`),
+    download: canDownload(t) ? "audius" : "",
+    ext,
     page: t.permalink ? "https://audius.co" + t.permalink : "",
   };
 }
 
+const playable = (t) => t && t.id && t.is_streamable !== false && !t.is_delete && !(t.access && t.access.stream === false);
+
 async function list(path) {
-  const base = await host();
-  const j = await getJSON(`${base}/v1${path}${path.includes("?") ? "&" : "?"}app_name=${APP}`);
+  const j = await getJSON(q(path));
   const data = Array.isArray(j.data) ? j.data : j.data ? [j.data] : [];
-  return data.filter((t) => t && t.id && t.is_streamable !== false).map((t) => toSong(t, base));
+  return data.filter(playable).map(toSong);
 }
 
 export const audius = {
-  trending: (genre) => list(`/tracks/trending?limit=24${genre ? "&genre=" + encodeURIComponent(genre) : ""}`),
-  search: (q) => list(`/tracks/search?limit=30&query=${encodeURIComponent(q)}`),
+  trending: (genre) => list(`/tracks/trending?limit=30${genre ? "&genre=" + encodeURIComponent(genre) : ""}`),
+  search: (text) => list(`/tracks/search?limit=30&query=${encodeURIComponent(text)}`),
   track: async (id) => (await list(`/tracks/${encodeURIComponent(id)}`))[0] || null,
+  // Ссылка на файл подписана и со временем устаревает — берём свежую в момент нажатия «Скачать».
+  // Параметр filename заставляет сервер отдать файл на скачивание с понятным именем.
+  async downloadUrl(id, filename) {
+    const j = await getJSON(q(`/tracks/${encodeURIComponent(id)}`));
+    if (!canDownload(j.data)) throw new Error("скачивание закрыто");
+    const url = j.data.download.url;
+    return url + (url.includes("?") ? "&" : "?") + "filename=" + encodeURIComponent(filename);
+  },
 };

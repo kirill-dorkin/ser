@@ -22,27 +22,41 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, r));
 const base = `http://localhost:${server.address().port}/`;
 
-const HOST = "https://disc.test";
+const API = "https://api.audius.co/v1";
+const FILES = "https://files.test";
 const wav = fs.readFileSync(path.join(root, "files/utro.wav"));
 const fake = (id, title, extra = {}) => ({
   id, title, duration: 200, genre: "Electronic", play_count: 1234, is_streamable: true,
-  user: { name: "Тестовый артист", handle: "test" }, artwork: {}, permalink: "/test/" + id, ...extra,
+  user: { name: "Тестовый артист", handle: "test" }, artwork: {}, permalink: "/test/" + id,
+  access: { stream: true, download: false }, download: null, orig_filename: title + ".wav", ...extra,
 });
-const TRACKS = [fake("A1", "Можно скачать", { is_downloadable: true }), fake("B2", "Только слушать")];
+// как у настоящего Audius: скачать можно, только если access.download и есть ссылка download.url
+const TRACKS = [
+  fake("A1", "Можно скачать", { is_downloadable: true, access: { stream: true, download: true }, download: { url: FILES + "/tracks/cidstream/A1?signature=x" } }),
+  fake("B2", "Только слушать"),
+  fake("C3", "Закрыто условием", { is_downloadable: true, access: { stream: true, download: false } }),
+];
 
 let catalogDown = false;
 async function mock(page) {
-  await page.route("https://api.audius.co/**", (r) =>
-    catalogDown ? r.abort() : r.fulfill({ json: { data: [HOST] }, headers: { "access-control-allow-origin": "*" } }));
-  await page.route(HOST + "/**", (r) => {
+  const cors = { "access-control-allow-origin": "*" };
+  await page.route(API + "/**", (r) => {
+    if (catalogDown) return r.abort();
     const u = new URL(r.request().url());
-    const cors = { "access-control-allow-origin": "*" };
-    if (/\/stream$|\/download$/.test(u.pathname)) return r.fulfill({ body: wav, contentType: "audio/wav", headers: cors });
-    if (u.pathname.endsWith("/tracks/search")) return r.fulfill({ json: { data: TRACKS.filter((t) => t.title.toLowerCase().includes(u.searchParams.get("query").toLowerCase()) || u.searchParams.get("query") === "все") }, headers: cors });
-    if (u.pathname.endsWith("/tracks/trending")) return r.fulfill({ json: { data: TRACKS }, headers: cors });
+    if (u.pathname.endsWith("/stream")) return r.fulfill({ body: wav, contentType: "audio/wav", headers: cors });
+    if (u.pathname.endsWith("/tracks/search")) {
+      const text = u.searchParams.get("query").toLowerCase();
+      return r.fulfill({ json: { data: TRACKS.filter((t) => text === "все" || t.title.toLowerCase().includes(text)) }, headers: cors });
+    }
+    if (u.pathname.endsWith("/tracks/trending")) return r.fulfill({ json: { data: TRACKS.slice(0, 2) }, headers: cors });
     const one = u.pathname.match(/\/tracks\/(\w+)$/);
     if (one) return r.fulfill({ json: { data: TRACKS.find((t) => t.id === one[1]) }, headers: cors });
     r.fulfill({ status: 404 });
+  });
+  // сервер файлов: с filename отдаёт «на скачивание», как настоящий
+  await page.route(FILES + "/**", (r) => {
+    const name = new URL(r.request().url()).searchParams.get("filename");
+    r.fulfill({ body: wav, contentType: "audio/wav", headers: { ...cors, ...(name ? { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}` } : {}) } });
   });
 }
 
@@ -94,11 +108,11 @@ await check("переключатель «Можно скачать» пряче
   // ждём, пока на месте заглушек загрузки появится столько настоящих строк
   const rowsAre = (n) => page.waitForFunction((n) => document.querySelectorAll("#found .row:not(.skel)").length === n && !document.querySelector("#found .skel"), n, { timeout: 5000 });
   await page.fill("#bigq", "все");
-  await rowsAre(2);
+  await rowsAre(3);
   await page.click('[data-seg="dl"]');
   await rowsAre(1);
   await page.click('[data-seg="all"]');
-  await rowsAre(2);
+  await rowsAre(3);
 });
 
 await check("нажал на песню → страница песни с кнопкой «Скачать»", async () => {
@@ -123,8 +137,10 @@ await check("«Скачать» у песни из каталога сохран
   const out = path.join(root, "tests", ".got");
   await d.saveAs(out);
   assert(fs.statSync(out).size === wav.length, "файл скачался не целиком");
-  // Безоконный Chromium для проверок заменяет русское имя файла на «download»; обычный браузер сохраняет «Артист - Название.wav».
+  // Безоконный Chromium для проверок показывает русское имя как «download»; само имя передаётся серверу в filename=.
   assert(["Тестовый артист - Можно скачать.wav", "download"].includes(d.suggestedFilename()), "имя файла: " + d.suggestedFilename());
+  assert(decodeURIComponent(d.url()).includes("filename=Тестовый артист - Можно скачать.wav"), "ссылка без имени файла");
+  assert(page.url().includes("#t-aA1"), "страница ушла со страницы песни");
   fs.unlinkSync(out);
 });
 
@@ -141,6 +157,12 @@ await check("песня, где автор запретил скачивание
   assert((await page.locator("[data-download]").count()) === 0, "кнопка «Скачать» есть, хотя нельзя");
   assert(await page.isVisible(".nodl"), "нет объяснения");
   assert(await page.isVisible(".btn[data-play]"), "нет кнопки «Слушать»");
+});
+
+await check("песня с is_downloadable, но закрытым скачиванием — кнопки «Скачать» нет", async () => {
+  await page.goto(base + "#t-aC3");
+  await page.waitForSelector(".song h1");
+  assert((await page.locator("[data-download]").count()) === 0, "кнопка есть, а Audius скачать не даст");
 });
 
 await check("песня из медиатеки скачивается", async () => {

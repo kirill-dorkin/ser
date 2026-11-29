@@ -1,0 +1,36 @@
+# Выкладка сайта: после каждого изменения в main проверки в браузере, затем копия сайта в ветку gh-pages
+# (её показывает GitHub Pages: https://kirill-dorkin.github.io/ser/).
+name: Выкладка
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Проверки в браузере
+        run: |
+          npm install --no-save playwright@1.49.1
+          npx playwright install --with-deps chromium
+          npm test
+      - name: Выложить в gh-pages
+        run: |
+          mkdir -p ../site
+          cp -r index.html 404.html .nojekyll favicon.svg *.png manifest.webmanifest robots.txt sitemap.xml css js files ../site/
+          cd ../site
+          git init -q -b gh-pages
+          git config user.name "kirill-dorkin"
+          git config user.email "kirilldorkin.ru@gmail.com"
+          git add -A
+          git commit -qm "Выкладка ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
